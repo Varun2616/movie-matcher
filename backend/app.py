@@ -2,51 +2,100 @@ import gevent.monkey
 gevent.monkey.patch_all()
 
 import os
+from dotenv import load_dotenv
 from flask import Flask, jsonify
 from flask_cors import CORS
-from dotenv import load_dotenv
+from sqlalchemy import inspect, text
+
+from catalog import seed_catalog_if_needed
 from models import db
 from routes.room import room_bp
 from sockets import socketio, register_socket_events
 
-# Load environment variables
 load_dotenv()
+
+
+def _ensure_schema_columns():
+    """Add new columns idempotently on existing SQLite/PostgreSQL tables."""
+    inspector = inspect(db.engine)
+    dialect = db.engine.dialect.name
+    json_type = 'JSONB' if dialect == 'postgresql' else 'JSON'
+
+    migrations = {
+        'rooms': [
+            ('watch_region', "VARCHAR(10) NOT NULL DEFAULT 'IN'"),
+            ('round_number', "INTEGER NOT NULL DEFAULT 1"),
+        ],
+        'users': [
+            ('vetos_used', "INTEGER NOT NULL DEFAULT 0"),
+            ('is_connected', "BOOLEAN NOT NULL DEFAULT TRUE"),
+        ],
+        'room_movies': [
+            ('backdrop_path', "VARCHAR(255)"),
+            ('tagline', "VARCHAR(500) DEFAULT ''"),
+            ('runtime', "INTEGER"),
+            ('original_language', "VARCHAR(20) DEFAULT ''"),
+            ('industry', "VARCHAR(50) DEFAULT ''"),
+            ('genres', f"{json_type}"),
+            ('cast', f"{json_type}"),
+            ('director', "VARCHAR(255) DEFAULT ''"),
+            ('where_to_watch', f"{json_type}"),
+            ('veto_count', "INTEGER NOT NULL DEFAULT 0"),
+            ('is_vetoed', "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ('deck_order', "INTEGER NOT NULL DEFAULT 0"),
+        ],
+    }
+
+    existing_tables = set(inspector.get_table_names())
+    for table_name, cols in migrations.items():
+        if table_name not in existing_tables:
+            continue
+        existing_cols = {col['name'] for col in inspector.get_columns(table_name)}
+        for col_name, col_def in cols:
+            if col_name not in existing_cols:
+                stmt = text(f'ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def}')
+                db.session.execute(stmt)
+    db.session.commit()
+
 
 def create_app():
     app = Flask(__name__)
-    
-    # Enable CORS for the frontend Vite server dynamically
+
     frontend_url = os.environ.get('FRONTEND_URL', 'http://localhost:5173')
-    CORS(app, resources={r"/api/*": {"origins": frontend_url}})
-    
-    # Configure the SQLAlchemy database URL
-    app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('DATABASE_URL')
+    allowed_origins = [origin.strip() for origin in frontend_url.split(',') if origin.strip()]
+    if 'http://localhost:5173' not in allowed_origins:
+        allowed_origins.append('http://localhost:5173')
+
+    CORS(app, resources={r"/api/*": {"origins": allowed_origins}})
+
+    database_url = os.environ.get('DATABASE_URL') or 'sqlite:///movie_matcher.db'
+    app.config['SQLALCHEMY_DATABASE_URI'] = database_url
     app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-    
-    # Initialize plugins
+
     db.init_app(app)
-    socketio.init_app(app, cors_allowed_origins=[frontend_url, "http://localhost:5173"], async_mode='gevent')
+    socketio.init_app(app, cors_allowed_origins=allowed_origins, async_mode='gevent')
     register_socket_events(socketio)
-    
-    # Register Blueprints
+
     app.register_blueprint(room_bp)
-    
+
     @app.route('/api/health', methods=['GET'])
     def health_check():
         return jsonify({"status": "healthy", "service": "movie-matcher-api"}), 200
 
-    # Create tables if they don't exist
     with app.app_context():
         try:
             db.create_all()
-            print("Database tables created successfully!")
-        except Exception as e:
-            print(f"Error creating database tables: {e}")
-            
+            _ensure_schema_columns()
+            seeded = seed_catalog_if_needed()
+            if seeded:
+                print(f"Seeded {seeded} movies into catalog_movies.")
+        except Exception as exc:
+            print(f"Database initialization error: {exc}")
+
     return app
 
-# Expose app instance at top level for Gunicorn
+
 app = create_app()
 
 if __name__ == '__main__':
-    socketio.run(app, debug=True, host='0.0.0.0', port=5000)
+    socketio.run(app, debug=True, use_reloader=False, host='0.0.0.0', port=5000)

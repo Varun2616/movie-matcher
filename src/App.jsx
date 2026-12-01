@@ -1,125 +1,199 @@
-import { useState, useEffect } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useState, useEffect, useCallback } from 'react';
 import Onboarding from './components/Onboarding';
 import WaitingRoom from './components/WaitingRoom';
 import SwipeDeck from './components/SwipeDeck';
 import Leaderboard from './components/Leaderboard';
+import { fetchRoomState } from './api';
 import { socket } from './socket';
+
+const SESSION_STORAGE_KEY = 'movie_matcher_session';
+
+function readStoredSession() {
+  try {
+    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredSession(data) {
+  try {
+    if (data) {
+      sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(data));
+    } else {
+      sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
 
 function App() {
   const [screen, setScreen] = useState('onboarding'); // 'onboarding' | 'waiting' | 'swiping' | 'leaderboard'
   const [roomData, setRoomData] = useState(null);
-
   const [isTiebreaker, setIsTiebreaker] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [restoring, setRestoring] = useState(() => {
+    const stored = readStoredSession();
+    return Boolean(stored?.roomCode && stored?.sessionId);
+  });
 
+  // Restore active session on page reload
   useEffect(() => {
-    socket.on('lobby_restarted', () => {
-      setScreen('waiting');
+    const stored = readStoredSession();
+    if (!stored?.roomCode || !stored?.sessionId) {
+      return;
+    }
+
+    fetchRoomState(stored.roomCode, stored.sessionId)
+      .then((state) => {
+        setRoomData(stored);
+        const status = state.room.status;
+        if (status === 'waiting') {
+          setIsTiebreaker(false);
+          setScreen('waiting');
+        } else if (status === 'swiping' || status === 'tiebreaker') {
+          setIsTiebreaker(status === 'tiebreaker');
+          if (state.all_finished) {
+            setScreen('leaderboard');
+          } else {
+            setScreen('swiping');
+          }
+        }
+      })
+      .catch(() => {
+        saveStoredSession(null);
+      })
+      .finally(() => {
+        setRestoring(false);
+      });
+  }, []);
+
+  // Keep socket joined to the room across reconnects
+  useEffect(() => {
+    if (!roomData?.roomCode) return;
+
+    const joinActiveRoom = () => {
+      socket.emit('join_room', {
+        room_code: roomData.roomCode,
+        session_id: roomData.sessionId,
+      });
+    };
+
+    if (socket.connected) {
+      joinActiveRoom();
+    }
+    socket.on('connect', joinActiveRoom);
+    return () => {
+      socket.off('connect', joinActiveRoom);
+    };
+  }, [roomData?.roomCode, roomData?.sessionId]);
+
+  // Global room lifecycle events
+  useEffect(() => {
+    const onLobbyRestarted = () => {
       setIsTiebreaker(false);
-    });
-    socket.on('tiebreaker_started', () => {
-      setScreen('swiping');
+      setScreen('waiting');
+    };
+    const onTiebreakerStarted = () => {
       setIsTiebreaker(true);
-    });
-    socket.on('room_closed', () => {
-      alert("The host has closed the room.");
-      setScreen('onboarding');
+      setScreen('swiping');
+    };
+    const onRoomClosed = () => {
+      saveStoredSession(null);
       setRoomData(null);
       setIsTiebreaker(false);
-    });
+      setNotice('The host closed the screening room.');
+      setScreen('onboarding');
+    };
+
+    socket.on('lobby_restarted', onLobbyRestarted);
+    socket.on('tiebreaker_started', onTiebreakerStarted);
+    socket.on('room_closed', onRoomClosed);
+
     return () => {
-      socket.off('lobby_restarted');
-      socket.off('tiebreaker_started');
-      socket.off('room_closed');
+      socket.off('lobby_restarted', onLobbyRestarted);
+      socket.off('tiebreaker_started', onTiebreakerStarted);
+      socket.off('room_closed', onRoomClosed);
     };
   }, []);
 
-  const handleRoomReady = (data) => {
+  const handleRoomReady = useCallback((data) => {
+    setNotice('');
     setRoomData(data);
+    saveStoredSession(data);
+    setIsTiebreaker(false);
     setScreen('waiting');
-  };
+  }, []);
 
-  const handleStartSwiping = () => {
+  const handleStartSwiping = useCallback(() => {
     setScreen('swiping');
-  };
+  }, []);
 
-  const handleDeckEmpty = () => {
+  const handleDeckEmpty = useCallback(() => {
     setScreen('leaderboard');
-  };
+  }, []);
 
-  const handleLeaveRoom = () => {
-    setScreen('onboarding');
+  const handleLeaveRoom = useCallback(() => {
+    saveStoredSession(null);
     setRoomData(null);
     setIsTiebreaker(false);
-  };
+    setScreen('onboarding');
+  }, []);
 
   return (
-    <AnimatePresence mode="wait">
-      {screen === 'onboarding' && (
-        <motion.div
-          key="onboarding"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.3 }}
-        >
-          <Onboarding onRoomReady={handleRoomReady} />
-        </motion.div>
-      )}
+    <div className="min-h-[100dvh] w-full screening-backdrop text-ink relative">
+      <div className="film-grain" aria-hidden="true" />
+      <main className="relative z-10 min-h-[100dvh] w-full">
+        {restoring ? (
+          <div className="min-h-[100dvh] flex items-center justify-center px-6">
+            <p className="text-sm font-mono uppercase tracking-[0.18em] text-ink-muted">
+              Rejoining screening room...
+            </p>
+          </div>
+        ) : (
+          <>
+            {screen === 'onboarding' && (
+              <Onboarding
+                onRoomReady={handleRoomReady}
+                notice={notice}
+                onDismissNotice={() => setNotice('')}
+              />
+            )}
 
-      {screen === 'waiting' && roomData && (
-        <motion.div
-          key="waiting"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.3 }}
-        >
-          <WaitingRoom
-            roomCode={roomData.roomCode}
-            sessionId={roomData.sessionId}
-            isHost={roomData.isHost}
-            displayName={roomData.displayName}
-            onStartSwiping={handleStartSwiping}
-            onLeaveRoom={handleLeaveRoom}
-          />
-        </motion.div>
-      )}
+            {screen === 'waiting' && roomData && (
+              <WaitingRoom
+                roomCode={roomData.roomCode}
+                sessionId={roomData.sessionId}
+                isHost={roomData.isHost}
+                displayName={roomData.displayName}
+                onStartSwiping={handleStartSwiping}
+                onLeaveRoom={handleLeaveRoom}
+              />
+            )}
 
-      {screen === 'swiping' && roomData && (
-        <motion.div
-          key="swiping"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.3 }}
-        >
-          <SwipeDeck
-            roomCode={roomData.roomCode}
-            sessionId={roomData.sessionId}
-            displayName={roomData.displayName}
-            onDeckEmpty={handleDeckEmpty}
-            isTiebreaker={isTiebreaker}
-          />
-        </motion.div>
-      )}
+            {screen === 'swiping' && roomData && (
+              <SwipeDeck
+                key={`${roomData.roomCode}-${isTiebreaker ? 'tie' : 'main'}`}
+                roomCode={roomData.roomCode}
+                sessionId={roomData.sessionId}
+                onDeckEmpty={handleDeckEmpty}
+                isTiebreaker={isTiebreaker}
+              />
+            )}
 
-      {screen === 'leaderboard' && roomData && (
-        <motion.div
-          key="leaderboard"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.3 }}
-        >
-          <Leaderboard
-            roomCode={roomData.roomCode}
-            sessionId={roomData.sessionId}
-            isHost={roomData.isHost}
-          />
-        </motion.div>
-      )}
-    </AnimatePresence>
+            {screen === 'leaderboard' && roomData && (
+              <Leaderboard
+                roomCode={roomData.roomCode}
+                sessionId={roomData.sessionId}
+                isHost={roomData.isHost}
+              />
+            )}
+          </>
+        )}
+      </main>
+    </div>
   );
 }
 

@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  frontend:
+    name: Frontend (Lint, Unit Tests, Build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint with oxlint
+        run: npm run lint
+
+      - name: Run Vitest unit tests
+        run: npm test
+
+      - name: Build production bundle
+        run: npm run build
+
+  backend:
+    name: Backend (Pytest + PostgreSQL Boot Check)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: movie_admin
+          POSTGRES_PASSWORD: secret_password
+          POSTGRES_DB: moviematcher
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+
+      - name: Run pytest unit & integration tests
+        working-directory: backend
+        run: pytest -v
+
+      - name: Verify PostgreSQL schema creation, seeding & gunicorn import
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+psycopg://movie_admin:secret_password@localhost:5432/moviematcher
+          TMDB_API_KEY: ''
+          FRONTEND_URL: http://localhost:5173
+        run: |
+          python -c "
+          import app as app_mod
+          from models import CatalogMovie
+          with app_mod.app.app_context():
+              count = CatalogMovie.query.count()
+              assert count == 509, f'Expected 509 seeded movies, got {count}'
+          client = app_mod.app.test_client()
+          resp = client.get('/api/health')
+          assert resp.status_code == 200
+          print(f'PostgreSQL boot + 509-movie seed verified: {resp.get_json()}')
+          "

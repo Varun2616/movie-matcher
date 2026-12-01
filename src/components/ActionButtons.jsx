@@ -1,49 +1,52 @@
-import { X, Heart, ThumbsDown } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { X, Heart, ShieldAlert } from 'lucide-react';
 
-export default function ActionButtons({ onAction, vetosLeft, disableVeto }) {
+export default function ActionButtons({ onAction, vetosLeft, disableVeto, isTiebreaker }) {
   return (
-    <div className="flex items-center justify-center gap-6 w-full">
-      {/* Left Swipe Button */}
-      <motion.button
-        whileHover={{ scale: 1.1 }}
-        whileTap={{ scale: 0.9 }}
+    <div className="flex items-center justify-center gap-5 w-full">
+      <button
+        type="button"
         onClick={() => onAction('left')}
-        className="w-16 h-16 flex items-center justify-center bg-zinc-800 rounded-full border-2 border-red-500 text-red-500 shadow-[0_0_15px_rgba(239,68,68,0.3)] hover:bg-red-500 hover:text-white transition-colors duration-200"
+        aria-label="Pass on this film"
+        className="w-16 h-16 flex items-center justify-center bg-surface border border-pass/45 text-pass rounded-full hover:bg-pass hover:text-ink transition-colors"
       >
-        <X size={32} strokeWidth={3} />
-      </motion.button>
+        <X size={26} strokeWidth={2.5} aria-hidden="true" />
+      </button>
 
-      {/* Veto Button */}
-      <motion.button
-        whileHover={{ scale: disableVeto ? 1 : 1.1 }}
-        whileTap={{ scale: disableVeto ? 1 : 0.9 }}
+      <button
+        type="button"
         onClick={() => onAction('veto')}
         disabled={disableVeto}
-        className={`relative w-14 h-14 flex items-center justify-center rounded-full border-2 transition-colors duration-200 ${
-          disableVeto 
-            ? 'bg-zinc-900 border-zinc-700 text-zinc-600 opacity-50 cursor-not-allowed' 
-            : 'bg-zinc-800 border-yellow-500 text-yellow-500 shadow-[0_0_15px_rgba(234,179,8,0.3)] hover:bg-yellow-500 hover:text-zinc-900'
+        aria-label={
+          isTiebreaker
+            ? 'Veto unavailable during tiebreaker'
+            : `Veto this film (${vetosLeft} remaining)`
+        }
+        className={`relative w-14 h-14 flex flex-col items-center justify-center rounded-full border transition-colors ${
+          disableVeto
+            ? 'bg-surface/40 border-ink/10 text-ink-subtle opacity-45'
+            : 'bg-surface border-veto/55 text-veto hover:bg-veto hover:text-[#14100c]'
         }`}
       >
-        <ThumbsDown size={24} strokeWidth={2.5} />
-        {/* Veto Counter Badge */}
-        {!disableVeto && (
-          <div className="absolute -top-2 -right-2 bg-yellow-500 text-zinc-900 text-[10px] font-bold px-2 py-0.5 rounded-full border-2 border-zinc-950">
-            {vetosLeft} left
-          </div>
+        <ShieldAlert size={21} strokeWidth={2.2} aria-hidden="true" />
+        {!isTiebreaker && (
+          <span
+            className={`absolute -top-2 -right-2 font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded-full border border-cinema tabular-nums ${
+              disableVeto ? 'bg-surface-raised text-ink-subtle' : 'bg-veto text-[#14100c]'
+            }`}
+          >
+            {vetosLeft}
+          </span>
         )}
-      </motion.button>
+      </button>
 
-      {/* Right Swipe Button */}
-      <motion.button
-        whileHover={{ scale: 1.1 }}
-        whileTap={{ scale: 0.9 }}
+      <button
+        type="button"
         onClick={() => onAction('right')}
-        className="w-16 h-16 flex items-center justify-center bg-zinc-800 rounded-full border-2 border-green-500 text-green-500 shadow-[0_0_15px_rgba(34,197,94,0.3)] hover:bg-green-500 hover:text-white transition-colors duration-200"
+        aria-label="Shortlist this film"
+        className="w-16 h-16 flex items-center justify-center bg-surface border border-approve/50 text-approve rounded-full hover:bg-approve hover:text-[#14100c] transition-colors"
       >
-        <Heart size={30} strokeWidth={3} fill="currentColor" />
-      </motion.button>
+        <Heart size={24} strokeWidth={2.4} fill="currentColor" aria-hidden="true" />
+      </button>
     </div>
   );
 }
