@@ -80,7 +80,7 @@ jobs:
           from models import CatalogMovie
           with app_mod.app.app_context():
               count = CatalogMovie.query.count()
-              assert count == 509, f'Expected 509 seeded movies, got {count}'
+              assert count == 1282, f'Expected 1282 seeded movies, got {count}'
           client = app_mod.app.test_client()
           resp = client.get('/api/health')
           assert resp.status_code == 200
