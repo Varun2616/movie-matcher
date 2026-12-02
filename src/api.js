@@ -21,6 +21,16 @@ export async function createRoom(displayName = 'Host') {
   return res.json();
 }
 
+export async function startSoloSession(settings = {}) {
+  const res = await fetch(`${API_BASE}/api/room/solo`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings)
+  });
+  if (!res.ok) throw await parseError(res, 'Failed to start solo session');
+  return res.json();
+}
+
 export async function joinRoom(roomCode, displayName) {
   const res = await fetch(`${API_BASE}/api/room/join`, {
     method: 'POST',

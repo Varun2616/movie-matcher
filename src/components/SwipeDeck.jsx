@@ -12,7 +12,7 @@ function formatRuntime(minutes) {
   return hrs ? `${hrs}h ${mins.toString().padStart(2, '0')}m` : `${mins}m`;
 }
 
-export default function SwipeDeck({ roomCode, sessionId, onDeckEmpty, isTiebreaker }) {
+export default function SwipeDeck({ roomCode, sessionId, onDeckEmpty, isTiebreaker, isSolo = false, onExitSolo }) {
   const [movies, setMovies] = useState([]);
   const [totalDeckSize, setTotalDeckSize] = useState(0);
   const [vetosLeft, setVetosLeft] = useState(3);
@@ -196,15 +196,29 @@ export default function SwipeDeck({ roomCode, sessionId, onDeckEmpty, isTiebreak
       <header className="w-full flex items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-xl font-semibold text-ink tracking-tight">
-            {isTiebreaker ? 'Tiebreaker Round' : 'Now Screening'}
+            {isTiebreaker ? 'Tiebreaker Round' : isSolo ? 'Solo Screening' : 'Now Screening'}
           </h1>
           <p className="font-mono text-xs text-ink-muted tabular-nums">
-            Room {roomCode}
+            {isSolo ? 'Just you' : `Room ${roomCode}`}
           </p>
         </div>
 
-        <div className="ticket-panel px-3 py-1.5 rounded-lg font-mono text-xs text-amber tabular-nums">
-          {movies.length > 0 ? `${currentNumber} / ${totalDeckSize}` : '0 / 0'}
+        <div className="flex items-center gap-2">
+          {isSolo && onExitSolo && (
+            <button
+              type="button"
+              onClick={() => {
+                socket.emit('leave_room', { room_code: roomCode, session_id: sessionId });
+                onExitSolo();
+              }}
+              className="ticket-panel hover:bg-surface-raised px-3 py-1.5 rounded-lg text-xs font-medium text-ink-muted hover:text-ink transition-colors"
+            >
+              Exit
+            </button>
+          )}
+          <div className="ticket-panel px-3 py-1.5 rounded-lg font-mono text-xs text-amber tabular-nums">
+            {movies.length > 0 ? `${currentNumber} / ${totalDeckSize}` : '0 / 0'}
+          </div>
         </div>
       </header>
 

@@ -48,11 +48,12 @@ function App() {
 
     fetchRoomState(stored.roomCode, stored.sessionId)
       .then((state) => {
-        setRoomData(stored);
+        const restored = { ...stored, isSolo: Boolean(state.room?.is_solo ?? stored.isSolo) };
+        setRoomData(restored);
         const status = state.room.status;
         if (status === 'waiting') {
           setIsTiebreaker(false);
-          setScreen('waiting');
+          setScreen(restored.isSolo ? 'swiping' : 'waiting');
         } else if (status === 'swiping' || status === 'tiebreaker') {
           setIsTiebreaker(status === 'tiebreaker');
           if (state.all_finished) {
@@ -121,10 +122,25 @@ function App() {
 
   const handleRoomReady = useCallback((data) => {
     setNotice('');
-    setRoomData(data);
-    saveStoredSession(data);
+    setRoomData({ ...data, isSolo: false });
+    saveStoredSession({ ...data, isSolo: false });
     setIsTiebreaker(false);
     setScreen('waiting');
+  }, []);
+
+  const handleSoloReady = useCallback((data) => {
+    const soloSession = {
+      roomCode: data.room_code,
+      sessionId: data.session_id,
+      isHost: true,
+      isSolo: true,
+      displayName: 'Solo',
+    };
+    setNotice('');
+    setRoomData(soloSession);
+    saveStoredSession(soloSession);
+    setIsTiebreaker(false);
+    setScreen('swiping');
   }, []);
 
   const handleStartSwiping = useCallback(() => {
@@ -157,6 +173,7 @@ function App() {
             {screen === 'onboarding' && (
               <Onboarding
                 onRoomReady={handleRoomReady}
+                onSoloReady={handleSoloReady}
                 notice={notice}
                 onDismissNotice={() => setNotice('')}
               />
@@ -180,6 +197,8 @@ function App() {
                 sessionId={roomData.sessionId}
                 onDeckEmpty={handleDeckEmpty}
                 isTiebreaker={isTiebreaker}
+                isSolo={Boolean(roomData.isSolo)}
+                onExitSolo={handleLeaveRoom}
               />
             )}
 
@@ -188,6 +207,8 @@ function App() {
                 roomCode={roomData.roomCode}
                 sessionId={roomData.sessionId}
                 isHost={roomData.isHost}
+                isSolo={Boolean(roomData.isSolo)}
+                onExitSolo={handleLeaveRoom}
               />
             )}
           </>

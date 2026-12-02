@@ -11,7 +11,7 @@ function formatRuntime(minutes) {
   return hrs ? `${hrs}h ${mins.toString().padStart(2, '0')}m` : `${mins}m`;
 }
 
-export default function Leaderboard({ roomCode, sessionId, isHost }) {
+export default function Leaderboard({ roomCode, sessionId, isHost, isSolo = false, onExitSolo }) {
   const [movies, setMovies] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -65,10 +65,10 @@ export default function Leaderboard({ roomCode, sessionId, isHost }) {
       <header className="flex items-end justify-between border-b border-ink/10 pb-4">
         <div>
           <h1 className="font-display text-3xl font-semibold text-ink tracking-tight">
-            {isTie ? 'Deadlock at the top' : 'Tonight’s Pick'}
+            {isTie ? 'Deadlock at the top' : isSolo ? 'Your Solo Pick' : 'Tonight’s Pick'}
           </h1>
           <p className="font-mono text-xs text-ink-muted mt-1 tabular-nums">
-            Room {roomCode}
+            {isSolo ? 'Solo session' : `Room ${roomCode}`}
           </p>
         </div>
         <div className="w-10 h-10 rounded-full bg-amber/15 border border-amber/35 text-amber flex items-center justify-center">
@@ -265,14 +265,28 @@ export default function Leaderboard({ roomCode, sessionId, isHost }) {
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => socket.emit('return_to_lobby', { room_code: roomCode, session_id: sessionId })}
-            className="w-full min-h-[48px] px-5 rounded-xl ticket-panel hover:bg-surface-raised text-ink font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
-          >
-            <RotateCcw size={16} aria-hidden="true" />
-            Back to lobby
-          </button>
+          {isSolo && onExitSolo ? (
+            <button
+              type="button"
+              onClick={() => {
+                socket.emit('leave_room', { room_code: roomCode, session_id: sessionId });
+                onExitSolo();
+              }}
+              className="w-full min-h-[48px] px-5 rounded-xl ticket-panel hover:bg-surface-raised text-ink font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
+            >
+              <RotateCcw size={16} aria-hidden="true" />
+              New solo deck
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => socket.emit('return_to_lobby', { room_code: roomCode, session_id: sessionId })}
+              className="w-full min-h-[48px] px-5 rounded-xl ticket-panel hover:bg-surface-raised text-ink font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
+            >
+              <RotateCcw size={16} aria-hidden="true" />
+              Back to lobby
+            </button>
+          )}
         </div>
       )}
     </div>
