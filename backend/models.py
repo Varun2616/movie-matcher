@@ -70,6 +70,7 @@ class Room(db.Model):
     runtime_limit = db.Column(db.Boolean, default=False, nullable=False)
     watch_region = db.Column(db.String(10), default='IN', nullable=False)
     round_number = db.Column(db.Integer, default=1, nullable=False)
+    is_solo = db.Column(db.Boolean, default=False, nullable=False)
     created_at = db.Column(db.DateTime, default=utcnow, nullable=False)
 
     users = db.relationship('User', backref='room', lazy=True, cascade="all, delete-orphan")
@@ -90,6 +91,7 @@ class Room(db.Model):
             'runtime_limit': self.runtime_limit,
             'watch_region': self.watch_region,
             'round_number': self.round_number,
+            'is_solo': self.is_solo,
             'created_at': self.created_at.isoformat()
         }
 
