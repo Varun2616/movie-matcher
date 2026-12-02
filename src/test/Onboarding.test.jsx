@@ -8,6 +8,7 @@ vi.mock('../api', () => ({
   fetchCatalogStats: vi.fn(),
   createRoom: vi.fn(),
   joinRoom: vi.fn(),
+  startSoloSession: vi.fn(),
 }));
 
 describe('Onboarding', () => {
@@ -27,7 +28,7 @@ describe('Onboarding', () => {
       display_name: 'Varun',
     });
 
-    render(<Onboarding onRoomReady={onRoomReady} notice="" onDismissNotice={() => {}} />);
+    render(<Onboarding onRoomReady={onRoomReady} onSoloReady={() => {}} notice="" onDismissNotice={() => {}} />);
 
     expect(await screen.findByText('509 films')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Host a screening/i }));
@@ -55,7 +56,7 @@ describe('Onboarding', () => {
       display_name: 'Alice',
     });
 
-    render(<Onboarding onRoomReady={onRoomReady} notice="" onDismissNotice={() => {}} />);
+    render(<Onboarding onRoomReady={onRoomReady} onSoloReady={() => {}} notice="" onDismissNotice={() => {}} />);
 
     await user.click(screen.getByRole('button', { name: /Join with a code/i }));
     await user.type(await screen.findByLabelText(/Room code/i), 'xyz789');
@@ -70,6 +71,33 @@ describe('Onboarding', () => {
         isHost: false,
         displayName: 'Alice',
       });
+    });
+  });
+
+  it('starts solo mode directly without creating a waiting room', async () => {
+    const user = userEvent.setup();
+    const onSoloReady = vi.fn();
+    api.startSoloSession.mockResolvedValue({
+      room_code: 'SOLO01',
+      session_id: 'solo-uuid',
+      is_solo: true,
+      movies: [],
+    });
+
+    render(<Onboarding onRoomReady={() => {}} onSoloReady={onSoloReady} notice="" onDismissNotice={() => {}} />);
+
+    await user.click(screen.getByRole('button', { name: /Pick solo/i }));
+    await user.click(await screen.findByRole('button', { name: 'Korean' }));
+    await user.click(screen.getByRole('button', { name: /Start swiping/i }));
+
+    await waitFor(() => {
+      expect(api.startSoloSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          target_recommendations: 15,
+          industry_filter: 'korean',
+        })
+      );
+      expect(onSoloReady).toHaveBeenCalled();
     });
   });
 });

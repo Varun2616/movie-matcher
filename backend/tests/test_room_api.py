@@ -11,7 +11,7 @@ def test_health_and_catalog_stats(client):
     stats = client.get('/api/room/catalog-stats')
     assert stats.status_code == 200
     data = stats.get_json()
-    assert data['total_movies'] == 509
+    assert data['total_movies'] == 1282
     assert {'korean', 'indonesian', 'japanese', 'world', 'hollywood', 'bollywood'}.issubset(
         set(data['industries'])
     )
@@ -161,3 +161,47 @@ def test_empty_filter_returns_400_and_live_tmdb_deduplicates(client):
     assert movies[0]['whereToWatch'] == ['Netflix']
     with client.application.app_context():
         assert CatalogMovie.query.filter_by(tmdb_id=900001).count() == 1
+
+
+def test_solo_mode_starts_immediately_without_lobby(client, socketio_app):
+    app, socketio = socketio_app
+    res = client.post(
+        '/api/room/solo',
+        json={'target_recommendations': 6, 'industry_filter': 'korean'},
+    )
+    assert res.status_code == 201
+    data = res.get_json()
+    assert data['is_solo'] is True
+    assert len(data['movies']) == 6
+    assert all(m['language'] == 'ko' for m in data['movies'])
+
+    code, sid = data['room_code'], data['session_id']
+    assert client.get(f'/api/room/{code}/status').get_json()['status'] == 'swiping'
+
+    sc = socketio.test_client(app)
+    sc.emit('join_room', {'room_code': code, 'session_id': sid})
+    sc.get_received()
+    sc.emit('swipe', {'room_code': code, 'session_id': sid, 'movie_id': data['movies'][0]['id'], 'action': 'right'})
+    sc.emit('deck_empty', {'room_code': code, 'session_id': sid})
+    events = [e['name'] for e in sc.get_received()]
+    assert 'show_leaderboard' in events
+
+
+def test_legacy_schema_migration_handles_reserved_cast_column(tmp_path):
+    from sqlalchemy import create_engine, inspect, text
+    from sqlalchemy.dialects import postgresql
+    import app as app_mod
+
+    db_file = tmp_path / 'legacy.db'
+    engine = create_engine(f'sqlite:///{db_file}')
+    with engine.begin() as conn:
+        conn.execute(text('CREATE TABLE rooms (id INTEGER PRIMARY KEY, room_code VARCHAR(6), host_session_id VARCHAR(36), status VARCHAR(20))'))
+        conn.execute(text('CREATE TABLE users (id INTEGER PRIMARY KEY, session_id VARCHAR(36), display_name VARCHAR(50), room_id INTEGER)'))
+        conn.execute(text('CREATE TABLE room_movies (id INTEGER PRIMARY KEY, room_id INTEGER, tmdb_id INTEGER, title VARCHAR(255))'))
+
+    app_mod._ensure_schema_columns(target_engine=engine)
+    cols = {c['name'] for c in inspect(engine).get_columns('room_movies')}
+    assert {'cast', 'genres', 'where_to_watch', 'is_vetoed', 'deck_order'}.issubset(cols)
+    room_cols = {c['name'] for c in inspect(engine).get_columns('rooms')}
+    assert {'is_solo', 'watch_region', 'round_number'}.issubset(room_cols)
+    assert postgresql.dialect().identifier_preparer.quote('cast') == '"cast"'
