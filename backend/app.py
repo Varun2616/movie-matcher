@@ -15,16 +15,19 @@ from sockets import socketio, register_socket_events
 load_dotenv()
 
 
-def _ensure_schema_columns():
+def _ensure_schema_columns(target_engine=None):
     """Add new columns idempotently on existing SQLite/PostgreSQL tables."""
-    inspector = inspect(db.engine)
-    dialect = db.engine.dialect.name
+    engine = target_engine or db.engine
+    inspector = inspect(engine)
+    dialect = engine.dialect.name
+    preparer = engine.dialect.identifier_preparer
     json_type = 'JSONB' if dialect == 'postgresql' else 'JSON'
 
     migrations = {
         'rooms': [
             ('watch_region', "VARCHAR(10) NOT NULL DEFAULT 'IN'"),
             ('round_number', "INTEGER NOT NULL DEFAULT 1"),
+            ('is_solo', "BOOLEAN NOT NULL DEFAULT FALSE"),
         ],
         'users': [
             ('vetos_used', "INTEGER NOT NULL DEFAULT 0"),
@@ -47,15 +50,17 @@ def _ensure_schema_columns():
     }
 
     existing_tables = set(inspector.get_table_names())
-    for table_name, cols in migrations.items():
-        if table_name not in existing_tables:
-            continue
-        existing_cols = {col['name'] for col in inspector.get_columns(table_name)}
-        for col_name, col_def in cols:
-            if col_name not in existing_cols:
-                stmt = text(f'ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def}')
-                db.session.execute(stmt)
-    db.session.commit()
+    with engine.begin() as conn:
+        for table_name, cols in migrations.items():
+            if table_name not in existing_tables:
+                continue
+            existing_cols = {col['name'] for col in inspector.get_columns(table_name)}
+            q_table = preparer.quote(table_name)
+            for col_name, col_def in cols:
+                if col_name not in existing_cols:
+                    q_col = preparer.quote(col_name)
+                    stmt = text(f'ALTER TABLE {q_table} ADD COLUMN {q_col} {col_def}')
+                    conn.execute(stmt)
 
 
 def create_app():
@@ -85,12 +90,23 @@ def create_app():
     with app.app_context():
         try:
             db.create_all()
+        except Exception as exc:
+            db.session.rollback()
+            print(f"Database create_all error: {exc}")
+
+        try:
             _ensure_schema_columns()
+        except Exception as exc:
+            db.session.rollback()
+            print(f"Database schema migration error: {exc}")
+
+        try:
             seeded = seed_catalog_if_needed()
             if seeded:
                 print(f"Seeded {seeded} movies into catalog_movies.")
         except Exception as exc:
-            print(f"Database initialization error: {exc}")
+            db.session.rollback()
+            print(f"Catalog seeding error: {exc}")
 
     return app
 
